@@ -4,6 +4,7 @@ import android.app.Activity
 import android.app.AlertDialog
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.database.sqlite.SQLiteConstraintException
 import android.os.Build
 import android.os.Bundle
 import android.text.Editable
@@ -15,6 +16,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 
 class MainActivity : Activity() {
     private lateinit var db: TunnelDatabase
@@ -31,6 +33,7 @@ class MainActivity : Activity() {
     private val teal = Color.rgb(25, 133, 139)
     private val ink = Color.rgb(23, 48, 68)
     private val muted = Color.rgb(102, 124, 141)
+    private var lastBackPressedAt = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,7 +78,7 @@ class MainActivity : Activity() {
             gravity = Gravity.CENTER
             visibility = View.GONE
             setPadding(0, 0, d(12), 0)
-            setOnClickListener { navigateBack() }
+            setOnClickListener { handleBackNavigation() }
         }
         val titleBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         heading = label("5KHT", 25f, Color.WHITE, true)
@@ -123,11 +126,49 @@ class MainActivity : Activity() {
         })
     }
 
-    private fun navigateBack() {
+    @Suppress("DEPRECATION")
+    override fun onBackPressed() {
+        // If the search field contains text, one Back clears search before leaving the page.
+        if (::search.isInitialized && search.text.isNotBlank()) {
+            search.text.clear()
+            search.clearFocus()
+            return
+        }
+
+        // Navigate one level at a time. Only the root screen can exit the app.
+        if (kind != null || line != null || group != null) {
+            handleBackNavigation()
+            return
+        }
+
+        val now = System.currentTimeMillis()
+        if (now - lastBackPressedAt < 2000L) {
+            finish()
+        } else {
+            lastBackPressedAt = now
+            Toast.makeText(this, "Press Back again to exit", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun handleBackNavigation() {
+        if (::search.isInitialized && search.text.isNotBlank()) {
+            search.text.clear()
+            search.clearFocus()
+            return
+        }
         when {
             kind != null -> kind = null
             line != null -> line = null
             group != null -> group = null
+            else -> {
+                val now = System.currentTimeMillis()
+                if (now - lastBackPressedAt < 2000L) finish()
+                else {
+                    lastBackPressedAt = now
+                    Toast.makeText(this, "Press Back again to exit", Toast.LENGTH_SHORT).show()
+                }
+                return
+            }
         }
         showCurrent()
     }
@@ -320,24 +361,47 @@ class MainActivity : Activity() {
         fun field(hintText: String, value: String) = EditText(this).apply {
             hint = hintText; setSingleLine(true); setText(value)
         }
+        // New records start genuinely empty: examples/context are hints, not saved text.
         val code = field("Equipment ID (e.g. IS2)", old?.code ?: "")
-        val name = field("Display name", old?.name ?: type)
-        val main = field("Main group", old?.mainGroup ?: g)
-        val lineField = field("Line / subgroup", old?.lineName ?: l)
-        val item = field("Equipment category", old?.itemType ?: type)
+        val name = field("Display name", old?.name ?: "")
+        val main = field("Main group (e.g. $g)", old?.mainGroup ?: "")
+        val lineField = field("Line / subgroup (e.g. $l)", old?.lineName ?: "")
+        val item = field("Equipment category (e.g. Belt, Plate, Pusher, Sensor)", old?.itemType ?: "")
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(d(18), d(4), d(18), 0)
             addView(code); addView(name); addView(main); addView(lineField); addView(item)
         }
-        AlertDialog.Builder(this).setTitle(if (id == null) "New equipment record" else "Edit equipment")
-            .setView(box).setPositiveButton("Save") { _, _ ->
-                if (code.text.isNotBlank() && name.text.isNotBlank() &&
-                    main.text.isNotBlank() && lineField.text.isNotBlank() && item.text.isNotBlank()) {
-                    val saved = db.saveRecord(id, code.text.toString(), name.text.toString(),
-                        main.text.toString(), lineField.text.toString(), item.text.toString())
-                    if (id == null) addField(saved) else showCurrent()
+        val dialog = AlertDialog.Builder(this)
+            .setTitle(if (id == null) "New equipment record" else "Edit equipment")
+            .setView(box)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val values = listOf(code, name, main, lineField, item)
+                val missing = values.indexOfFirst { it.text.toString().trim().isEmpty() }
+                if (missing >= 0) {
+                    values[missing].error = "Required"
+                    values[missing].requestFocus()
+                    return@setOnClickListener
                 }
-            }.setNegativeButton("Cancel", null).show()
+                try {
+                    val saved = db.saveRecord(
+                        id, code.text.toString(), name.text.toString(),
+                        main.text.toString(), lineField.text.toString(), item.text.toString()
+                    )
+                    dialog.dismiss()
+                    if (id == null) addField(saved) else showCurrent()
+                } catch (e: SQLiteConstraintException) {
+                    code.error = "This equipment ID already exists"
+                    code.requestFocus()
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Could not save: ${e.localizedMessage ?: "unknown error"}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        dialog.show()
     }
 
     private fun addField(id: Long) {
@@ -347,12 +411,29 @@ class MainActivity : Activity() {
             orientation = LinearLayout.VERTICAL; setPadding(d(18), d(4), d(18), 0)
             addView(key); addView(value)
         }
-        AlertDialog.Builder(this).setTitle("Add equipment information").setView(box)
-            .setPositiveButton("Save") { _, _ ->
-                if (key.text.isNotBlank()) {
-                    db.putField(id, key.text.toString(), value.text.toString())
-                    showRecord(id)
+        val dialog = AlertDialog.Builder(this)
+            .setTitle("Add equipment information")
+            .setView(box)
+            .setPositiveButton("Save", null)
+            .setNegativeButton("Cancel", null)
+            .create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                val fieldName = key.text.toString().trim()
+                if (fieldName.isEmpty()) {
+                    key.error = "Enter an information name"
+                    key.requestFocus()
+                    return@setOnClickListener
                 }
-            }.setNegativeButton("Cancel", null).show()
+                try {
+                    db.putField(id, fieldName, value.text.toString())
+                    dialog.dismiss()
+                    showRecord(id)
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Could not save: ${e.localizedMessage ?: "unknown error"}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        dialog.show()
     }
 }
