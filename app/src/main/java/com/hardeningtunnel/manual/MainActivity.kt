@@ -36,6 +36,7 @@ class MainActivity : Activity() {
     private val ink = Color.rgb(23, 48, 68)
     private val muted = Color.rgb(102, 124, 141)
     private var lastBackPressedAt = 0L
+    private var editingFieldName: String? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -324,54 +325,75 @@ class MainActivity : Activity() {
     private fun showRecords(g: String, l: String, type: String) {
         group = g; line = l; kind = type
         page(type, true)
-        intro("$g / $l", type, "One equipment page. Store every technical detail about this $type here.")
         val records = db.recordsFor(g, l, type)
         if (records.isEmpty()) {
-            empty("Equipment record not found", "Create this equipment record once to start documenting it.")
-            action("＋ Create $type record") { editRecord(null, g, l, type) }
+            action("＋ Add information field") { editRecord(null, g, l, type) }
             return
         }
 
-        // A category is the equipment itself. Show its identifier once, then its
-        // editable properties; do not ask the user to create duplicate Belt rows.
         val record = records.first()
-        card(record.code, record.name, "◈") { showRecord(record.id) }
-        action("＋ Add information field") { addColumn(g, l, type) }
-        section("Technical information")
-
-        val fields = db.fields(record.id)
-        if (fields.isEmpty()) {
-            empty("No technical details yet", "Add a field such as VFD number, wire number, relay number or motor rating.")
-        } else {
-            val table = LinearLayout(this).apply {
+        db.fields(record.id).forEach { (fieldName, fieldValue) ->
+            val row = LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                background = gradient(Color.WHITE, Color.rgb(232, 244, 248), radius = 12)
-                setPadding(d(7), d(7), d(7), d(7))
+                setPadding(d(12), d(10), d(12), d(10))
+                background = gradient(Color.WHITE, Color.rgb(232, 244, 248), radius = 10)
             }
-            fields.forEach { (fieldName, fieldValue) ->
-                val row = LinearLayout(this).apply {
+            row.addView(label(fieldName, 14f, ink, true))
+            if (editingFieldName == fieldName) {
+                val editor = EditText(this).apply {
+                    setText(fieldValue)
+                    hint = "Information"
+                    textSize = 15f
+                }
+                row.addView(editor, LinearLayout.LayoutParams(-1, -2))
+                val controls = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.END
+                }
+                val cancel = label("Cancel", 14f, muted, true).apply {
+                    setPadding(d(14), d(10), d(14), d(10))
+                    setOnClickListener {
+                        editingFieldName = null
+                        showRecords(g, l, type)
+                    }
+                }
+                val save = label("Save", 14f, teal, true).apply {
+                    setPadding(d(14), d(10), d(4), d(10))
+                    setOnClickListener {
+                        try {
+                            db.putField(record.id, fieldName, editor.text.toString())
+                            editingFieldName = null
+                            showRecords(g, l, type)
+                        } catch (e: Exception) {
+                            Toast.makeText(this@MainActivity, "Could not save: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                        }
+                    }
+                }
+                controls.addView(cancel)
+                controls.addView(save)
+                row.addView(controls)
+            } else {
+                val valueRow = LinearLayout(this).apply {
                     orientation = LinearLayout.HORIZONTAL
                     gravity = Gravity.CENTER_VERTICAL
-                    setPadding(d(10), d(12), d(10), d(12))
-                    background = GradientDrawable().apply {
-                        setColor(Color.WHITE); cornerRadius = d(7).toFloat()
-                    }
-                    isClickable = true; isFocusable = true
-                    setOnClickListener { editCell(record.id, fieldName, fieldValue) }
                 }
-                row.addView(label(fieldName, 14f, ink, true),
-                    LinearLayout.LayoutParams(d(135), -2))
-                row.addView(label(fieldValue.ifBlank { "Tap to enter value" }, 14f,
+                valueRow.addView(label(fieldValue.ifBlank { "—" }, 15f,
                     if (fieldValue.isBlank()) muted else ink),
                     LinearLayout.LayoutParams(0, -2, 1f))
-                row.addView(label("›", 22f, teal))
-                table.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
-                    bottomMargin = d(5)
+                valueRow.addView(label("Edit", 14f, teal, true).apply {
+                    setPadding(d(14), d(8), d(2), d(8))
+                    setOnClickListener {
+                        editingFieldName = fieldName
+                        showRecords(g, l, type)
+                    }
                 })
+                row.addView(valueRow)
             }
-            body.addView(table, LinearLayout.LayoutParams(-1, -2))
+            body.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                bottomMargin = d(8)
+            })
         }
-        action("Edit equipment details") { editBaseDetails(record.id) }
+        action("＋ Add information field") { addColumn(g, l, type) }
     }
 
     private fun addColumn(g: String, l: String, type: String) {
