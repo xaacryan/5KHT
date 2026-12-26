@@ -248,8 +248,7 @@ class MainActivity : Activity() {
                 }
             }
         } else {
-            action("＋  Add equipment record") { editRecord(null, g, "", "") }
-            empty("No lines added yet", "You can begin documenting this area when ready.")
+            empty("No lines added yet", "This group is reserved for the equipment and lines you add later.")
         }
     }
 
@@ -342,7 +341,7 @@ class MainActivity : Activity() {
     }
 
     private fun addField(id: Long) {
-        val key = EditText(this).apply { hint = "Field name (VFD number, wire number, terminal...) }
+        val key = EditText(this).apply { hint = "Field name (VFD number, wire number, terminal...)" }
         val value = EditText(this).apply { hint = "Value" }
         val box = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL; setPadding(d(18), d(4), d(18), 0)
