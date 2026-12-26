@@ -128,6 +128,44 @@ class TunnelDatabase(context: Context) :
         revision(id,key,old,value)
     }
 
+    fun renameField(id: Long, oldName: String, newName: String) {
+        val current = fields(id).firstOrNull { it.first == oldName } ?: return
+        if (oldName == newName) return
+        val collision = fields(id).any { it.first == newName }
+        if (collision) throw IllegalArgumentException("An information field with that name already exists")
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val remove = db.delete("fields", "equipment_id=? AND field_name=?",
+                arrayOf(id.toString(), oldName))
+            if (remove == 0) throw IllegalStateException("Information field not found")
+            val values = ContentValues().apply {
+                put("equipment_id", id)
+                put("field_name", newName)
+                put("field_value", current.second)
+            }
+            db.insertOrThrow("fields", null, values)
+            revision(id, "field-name:$oldName", oldName, newName)
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
+    fun deleteField(id: Long, fieldName: String) {
+        val old = fields(id).firstOrNull { it.first == fieldName }?.second ?: return
+        val db = writableDatabase
+        db.beginTransaction()
+        try {
+            val removed = db.delete("fields", "equipment_id=? AND field_name=?",
+                arrayOf(id.toString(), fieldName))
+            if (removed > 0) revision(id, "field:$fieldName", old, "[deleted]")
+            db.setTransactionSuccessful()
+        } finally {
+            db.endTransaction()
+        }
+    }
+
     fun saveRecord(id: Long?, code: String, name: String, group: String, line: String, type: String): Long {
         val v = ContentValues().apply {
             put("code",code.trim()); put("name",name.trim())
