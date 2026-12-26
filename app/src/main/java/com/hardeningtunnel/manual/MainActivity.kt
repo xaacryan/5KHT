@@ -14,6 +14,7 @@ import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.HorizontalScrollView
 import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
@@ -323,12 +324,174 @@ class MainActivity : Activity() {
     private fun showRecords(g: String, l: String, type: String) {
         group = g; line = l; kind = type
         page(type, true)
-        intro("$g / $l", type, "Each record has editable information and can be connected to other equipment.")
-        action("＋  Add $type record") { editRecord(null, g, l, type) }
-        section("Equipment records")
+        intro("$g / $l", type, "Spreadsheet view • tap any cell to edit. Add columns for any technical detail.")
+        rowActions(g, l, type)
+        section("Equipment register")
         val records = db.recordsFor(g, l, type)
-        if (records.isEmpty()) empty("No $type records yet", "Add the first record and enter its actual equipment identifier.")
-        else records.forEach { r -> card(r.code, r.name, "◈") { showRecord(r.id) } }
+        if (records.isEmpty()) {
+            empty("No $type records yet", "Add a row to start this equipment register.")
+            return
+        }
+
+        val columns = linkedSetOf<String>()
+        records.forEach { record -> db.fields(record.id).forEach { columns.add(it.first) } }
+        val headings = listOf("Equipment ID", "Name") + columns.toList()
+        val table = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = gradient(Color.WHITE, Color.rgb(232, 244, 248), radius = 12)
+            setPadding(d(5), d(5), d(5), d(5))
+        }
+        fun cell(text: String, header: Boolean, click: (() -> Unit)? = null) = TextView(this).apply {
+            this.text = text.ifBlank { "—" }
+            textSize = if (header) 12f else 13f
+            setTextColor(if (header) Color.WHITE else ink)
+            if (header) setTypeface(null, android.graphics.Typeface.BOLD)
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(d(10), d(12), d(10), d(12))
+            minWidth = d(118)
+            background = if (header) gradient(blue, teal, radius = 8)
+                else GradientDrawable().apply {
+                    setColor(Color.WHITE); cornerRadius = d(6).toFloat()
+                }
+            if (click != null) {
+                isClickable = true; isFocusable = true
+                setOnClickListener { click() }
+            }
+        }
+        fun tableRow(header: Boolean, contents: List<Pair<String, (() -> Unit)?>>) {
+            val lineRow = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            contents.forEach { (value, onClick) ->
+                lineRow.addView(cell(value, header, onClick), LinearLayout.LayoutParams(-2, -2).apply {
+                    rightMargin = d(4); bottomMargin = d(4)
+                })
+            }
+            table.addView(lineRow)
+        }
+        tableRow(true, headings.map { it to null })
+        records.forEach { record ->
+            val values = db.fields(record.id).toMap()
+            val cells = mutableListOf<Pair<String, (() -> Unit)?>>()
+            cells.add(record.code to { showRecord(record.id) })
+            cells.add(record.name to { editBaseDetails(record.id) })
+            columns.forEach { column ->
+                cells.add((values[column] ?: "") to { editCell(record.id, column, values[column] ?: "") })
+            }
+            tableRow(false, cells)
+        }
+        val horizontal = HorizontalScrollView(this).apply {
+            isFillViewport = false
+            addView(table)
+        }
+        body.addView(horizontal, LinearLayout.LayoutParams(-1, -2))
+        captionSpacer()
+    }
+
+    private fun rowActions(g: String, l: String, type: String) {
+        val actions = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+        }
+        fun smallAction(text: String, click: () -> Unit) {
+            val v = TextView(this).apply {
+                this.text = text; textSize = 13f; gravity = Gravity.CENTER
+                setTextColor(Color.WHITE); setPadding(d(12), d(12), d(12), d(12))
+                background = gradient(teal, blue, radius = 12)
+                setOnClickListener { click() }
+            }
+            actions.addView(v, LinearLayout.LayoutParams(0, -2, 1f).apply {
+                rightMargin = d(6); bottomMargin = d(12)
+            })
+        }
+        smallAction("＋ Add row") { addEquipmentRow(g, l, type) }
+        smallAction("＋ Add column") { addColumn(g, l, type) }
+        body.addView(actions)
+    }
+
+    private fun captionSpacer() {
+        body.addView(label("Tap an Equipment ID to open its full record. Tap other cells to edit.", 11f,
+            Color.rgb(220, 235, 241)).apply { setPadding(d(3), d(10), d(3), d(8)) })
+    }
+
+    private fun addEquipmentRow(g: String, l: String, type: String) {
+        val code = EditText(this).apply { hint = "Equipment ID (e.g. IB4)" }
+        val name = EditText(this).apply { hint = "Display name (e.g. Belt)" }
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL; setPadding(d(18), d(4), d(18), 0)
+            addView(code); addView(name)
+        }
+        val dialog = AlertDialog.Builder(this).setTitle("Add equipment row")
+            .setView(box).setPositiveButton("Save", null).setNegativeButton("Cancel", null).create()
+        dialog.setOnShowListener {
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                if (code.text.isBlank()) { code.error = "Required"; return@setOnClickListener }
+                if (name.text.isBlank()) { name.error = "Required"; return@setOnClickListener }
+                try {
+                    db.saveRecord(null, code.text.toString(), name.text.toString(), g, l, type)
+                    dialog.dismiss()
+                    showRecords(g, l, type)
+                } catch (e: SQLiteConstraintException) {
+                    code.error = "This ID already exists"
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Could not add row: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+            }
+        }
+        dialog.show()
+    }
+
+    private fun addColumn(g: String, l: String, type: String) {
+        val name = EditText(this).apply { hint = "Column name (e.g. VFD number)" }
+        AlertDialog.Builder(this).setTitle("Add information column")
+            .setMessage("This column will appear for every ${type.lowercase()} record in $l.")
+            .setView(name)
+            .setPositiveButton("Add") { _, _ ->
+                val column = name.text.toString().trim()
+                if (column.isEmpty()) {
+                    Toast.makeText(this, "Enter a column name", Toast.LENGTH_SHORT).show()
+                    return@setPositiveButton
+                }
+                val records = db.recordsFor(g, l, type)
+                try {
+                    records.forEach { db.putField(it.id, column, "") }
+                    showRecords(g, l, type)
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Could not add column: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun editCell(id: Long, column: String, current: String) {
+        val value = EditText(this).apply {
+            hint = column
+            setText(current)
+            minLines = 1
+        }
+        AlertDialog.Builder(this).setTitle("Edit: $column").setView(value)
+            .setPositiveButton("Save") { _, _ ->
+                try {
+                    db.putField(id, column, value.text.toString())
+                    showRecords(group!!, line!!, kind!!)
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Could not save: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+            }.setNegativeButton("Cancel", null).show()
+    }
+
+    private fun editBaseDetails(id: Long) {
+        val record = db.getRecord(id) ?: return
+        val name = EditText(this).apply { setText(record.name); hint = "Display name" }
+        AlertDialog.Builder(this).setTitle("Edit equipment name").setView(name)
+            .setPositiveButton("Save") { _, _ ->
+                try {
+                    db.saveRecord(id, record.code, name.text.toString(), record.mainGroup, record.lineName, record.itemType)
+                    showRecords(group!!, line!!, kind!!)
+                } catch (e: Exception) {
+                    Toast.makeText(this, "Could not save: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                }
+            }.setNegativeButton("Cancel", null).show()
     }
 
     private fun showSearch(query: String) {
