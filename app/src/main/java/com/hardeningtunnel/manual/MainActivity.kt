@@ -324,122 +324,54 @@ class MainActivity : Activity() {
     private fun showRecords(g: String, l: String, type: String) {
         group = g; line = l; kind = type
         page(type, true)
-        intro("$g / $l", type, "Spreadsheet view • tap any cell to edit. Add columns for any technical detail.")
-        rowActions(g, l, type)
-        section("Equipment register")
+        intro("$g / $l", type, "One equipment page. Store every technical detail about this $type here.")
         val records = db.recordsFor(g, l, type)
         if (records.isEmpty()) {
-            empty("No $type records yet", "Add a row to start this equipment register.")
+            empty("Equipment record not found", "Create this equipment record once to start documenting it.")
+            action("＋ Create $type record") { editRecord(null, g, l, type) }
             return
         }
 
-        val columns = linkedSetOf<String>()
-        records.forEach { record -> db.fields(record.id).forEach { columns.add(it.first) } }
-        val headings = listOf("Equipment ID", "Name") + columns.toList()
-        val table = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            background = gradient(Color.WHITE, Color.rgb(232, 244, 248), radius = 12)
-            setPadding(d(5), d(5), d(5), d(5))
-        }
-        fun cell(text: String, header: Boolean, click: (() -> Unit)? = null) = TextView(this).apply {
-            this.text = text.ifBlank { "—" }
-            textSize = if (header) 12f else 13f
-            setTextColor(if (header) Color.WHITE else ink)
-            if (header) setTypeface(null, android.graphics.Typeface.BOLD)
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(d(10), d(12), d(10), d(12))
-            minWidth = d(118)
-            background = if (header) gradient(blue, teal, radius = 8)
-                else GradientDrawable().apply {
-                    setColor(Color.WHITE); cornerRadius = d(6).toFloat()
+        // A category is the equipment itself. Show its identifier once, then its
+        // editable properties; do not ask the user to create duplicate Belt rows.
+        val record = records.first()
+        card(record.code, record.name, "◈") { showRecord(record.id) }
+        action("＋ Add information field") { addColumn(g, l, type) }
+        section("Technical information")
+
+        val fields = db.fields(record.id)
+        if (fields.isEmpty()) {
+            empty("No technical details yet", "Add a field such as VFD number, wire number, relay number or motor rating.")
+        } else {
+            val table = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                background = gradient(Color.WHITE, Color.rgb(232, 244, 248), radius = 12)
+                setPadding(d(7), d(7), d(7), d(7))
+            }
+            fields.forEach { (fieldName, fieldValue) ->
+                val row = LinearLayout(this).apply {
+                    orientation = LinearLayout.HORIZONTAL
+                    gravity = Gravity.CENTER_VERTICAL
+                    setPadding(d(10), d(12), d(10), d(12))
+                    background = GradientDrawable().apply {
+                        setColor(Color.WHITE); cornerRadius = d(7).toFloat()
+                    }
+                    isClickable = true; isFocusable = true
+                    setOnClickListener { editCell(record.id, fieldName, fieldValue) }
                 }
-            if (click != null) {
-                isClickable = true; isFocusable = true
-                setOnClickListener { click() }
-            }
-        }
-        fun tableRow(header: Boolean, contents: List<Pair<String, (() -> Unit)?>>) {
-            val lineRow = LinearLayout(this).apply {
-                orientation = LinearLayout.HORIZONTAL
-                gravity = Gravity.CENTER_VERTICAL
-            }
-            contents.forEach { (value, onClick) ->
-                lineRow.addView(cell(value, header, onClick), LinearLayout.LayoutParams(-2, -2).apply {
-                    rightMargin = d(4); bottomMargin = d(4)
+                row.addView(label(fieldName, 14f, ink, true),
+                    LinearLayout.LayoutParams(d(135), -2))
+                row.addView(label(fieldValue.ifBlank { "Tap to enter value" }, 14f,
+                    if (fieldValue.isBlank()) muted else ink),
+                    LinearLayout.LayoutParams(0, -2, 1f))
+                row.addView(label("›", 22f, teal))
+                table.addView(row, LinearLayout.LayoutParams(-1, -2).apply {
+                    bottomMargin = d(5)
                 })
             }
-            table.addView(lineRow)
+            body.addView(table, LinearLayout.LayoutParams(-1, -2))
         }
-        tableRow(true, headings.map { it to null })
-        records.forEach { record ->
-            val values = db.fields(record.id).toMap()
-            val cells = mutableListOf<Pair<String, (() -> Unit)?>>()
-            cells.add(record.code to { showRecord(record.id) })
-            cells.add(record.name to { editBaseDetails(record.id) })
-            columns.forEach { column ->
-                cells.add((values[column] ?: "") to { editCell(record.id, column, values[column] ?: "") })
-            }
-            tableRow(false, cells)
-        }
-        val horizontal = HorizontalScrollView(this).apply {
-            isFillViewport = false
-            addView(table)
-        }
-        body.addView(horizontal, LinearLayout.LayoutParams(-1, -2))
-        captionSpacer()
-    }
-
-    private fun rowActions(g: String, l: String, type: String) {
-        val actions = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-        }
-        fun smallAction(text: String, click: () -> Unit) {
-            val v = TextView(this).apply {
-                this.text = text; textSize = 13f; gravity = Gravity.CENTER
-                setTextColor(Color.WHITE); setPadding(d(12), d(12), d(12), d(12))
-                background = gradient(teal, blue, radius = 12)
-                setOnClickListener { click() }
-            }
-            actions.addView(v, LinearLayout.LayoutParams(0, -2, 1f).apply {
-                rightMargin = d(6); bottomMargin = d(12)
-            })
-        }
-        smallAction("＋ Add row") { addEquipmentRow(g, l, type) }
-        smallAction("＋ Add column") { addColumn(g, l, type) }
-        body.addView(actions)
-    }
-
-    private fun captionSpacer() {
-        body.addView(label("Tap an Equipment ID to open its full record. Tap other cells to edit.", 11f,
-            Color.rgb(220, 235, 241)).apply { setPadding(d(3), d(10), d(3), d(8)) })
-    }
-
-    private fun addEquipmentRow(g: String, l: String, type: String) {
-        val code = EditText(this).apply { hint = "Equipment ID (e.g. IB4)" }
-        val name = EditText(this).apply { hint = "Display name (e.g. Belt)" }
-        val box = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL; setPadding(d(18), d(4), d(18), 0)
-            addView(code); addView(name)
-        }
-        val dialog = AlertDialog.Builder(this).setTitle("Add equipment row")
-            .setView(box).setPositiveButton("Save", null).setNegativeButton("Cancel", null).create()
-        dialog.setOnShowListener {
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
-                if (code.text.isBlank()) { code.error = "Required"; return@setOnClickListener }
-                if (name.text.isBlank()) { name.error = "Required"; return@setOnClickListener }
-                try {
-                    db.saveRecord(null, code.text.toString(), name.text.toString(), g, l, type)
-                    dialog.dismiss()
-                    showRecords(g, l, type)
-                } catch (e: SQLiteConstraintException) {
-                    code.error = "This ID already exists"
-                } catch (e: Exception) {
-                    Toast.makeText(this, "Could not add row: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
-                }
-            }
-        }
-        dialog.show()
+        action("Edit equipment details") { editBaseDetails(record.id) }
     }
 
     private fun addColumn(g: String, l: String, type: String) {
