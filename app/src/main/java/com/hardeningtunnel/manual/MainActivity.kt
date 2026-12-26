@@ -338,7 +338,17 @@ class MainActivity : Activity() {
                 setPadding(d(12), d(10), d(12), d(10))
                 background = gradient(Color.WHITE, Color.rgb(232, 244, 248), radius = 10)
             }
-            row.addView(label(fieldName, 14f, ink, true))
+            val fieldHeader = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+            }
+            fieldHeader.addView(label(fieldName, 14f, ink, true),
+                LinearLayout.LayoutParams(0, -2, 1f))
+            fieldHeader.addView(label("⋮", 22f, teal, true).apply {
+                setPadding(d(14), 0, d(4), d(4))
+                setOnClickListener { manageField(record.id, fieldName, fieldValue) }
+            })
+            row.addView(fieldHeader)
             if (editingFieldName == fieldName) {
                 val editor = EditText(this).apply {
                     setText(fieldValue)
@@ -394,6 +404,57 @@ class MainActivity : Activity() {
             })
         }
         action("＋ Add information field") { addColumn(g, l, type) }
+    }
+
+    private fun manageField(id: Long, fieldName: String, fieldValue: String) {
+        val options = arrayOf("Rename information field", "Delete information field")
+        AlertDialog.Builder(this)
+            .setTitle(fieldName)
+            .setItems(options) { _, choice ->
+                when (choice) {
+                    0 -> {
+                        val name = EditText(this).apply {
+                            setText(fieldName)
+                            hint = "Information name"
+                            setSingleLine(true)
+                        }
+                        AlertDialog.Builder(this)
+                            .setTitle("Rename information field")
+                            .setView(name)
+                            .setPositiveButton("Save") { _, _ ->
+                                val newName = name.text.toString().trim()
+                                if (newName.isBlank()) {
+                                    Toast.makeText(this, "Name cannot be empty", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    try {
+                                        db.renameField(id, fieldName, newName)
+                                        editingFieldName = null
+                                        showRecords(group!!, line!!, kind!!)
+                                    } catch (e: Exception) {
+                                        Toast.makeText(this, "Could not rename: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                                    }
+                                }
+                            }
+                            .setNegativeButton("Cancel", null)
+                            .show()
+                    }
+                    1 -> AlertDialog.Builder(this)
+                        .setTitle("Delete information field?")
+                        .setMessage("Delete “$fieldName” and its saved value? This cannot be undone.")
+                        .setPositiveButton("Delete") { _, _ ->
+                            try {
+                                db.deleteField(id, fieldName)
+                                editingFieldName = null
+                                showRecords(group!!, line!!, kind!!)
+                            } catch (e: Exception) {
+                                Toast.makeText(this, "Could not delete: ${e.localizedMessage}", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                        .setNegativeButton("Cancel", null)
+                        .show()
+                }
+            }
+            .show()
     }
 
     private fun addColumn(g: String, l: String, type: String) {
