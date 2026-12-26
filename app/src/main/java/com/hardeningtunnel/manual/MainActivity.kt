@@ -407,7 +407,7 @@ class MainActivity : Activity() {
     }
 
     private fun manageField(id: Long, fieldName: String, fieldValue: String) {
-        val options = arrayOf("Rename information field", "Delete information field")
+        val options = arrayOf("Rename", "Delete")
         AlertDialog.Builder(this)
             .setTitle(fieldName)
             .setItems(options) { _, choice ->
@@ -419,7 +419,7 @@ class MainActivity : Activity() {
                             setSingleLine(true)
                         }
                         AlertDialog.Builder(this)
-                            .setTitle("Rename information field")
+                            .setTitle("Rename")
                             .setView(name)
                             .setPositiveButton("Save") { _, _ ->
                                 val newName = name.text.toString().trim()
@@ -439,7 +439,7 @@ class MainActivity : Activity() {
                             .show()
                     }
                     1 -> AlertDialog.Builder(this)
-                        .setTitle("Delete information field?")
+                        .setTitle("Delete")
                         .setMessage("Delete “$fieldName” and its saved value? This cannot be undone.")
                         .setPositiveButton("Delete") { _, _ ->
                             try {
